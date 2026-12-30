@@ -63,11 +63,30 @@ pnpm eval --route routed --max-usd 2     # real models, paid; --route also takes
 
 `--max-usd` applies to each route and is checked between tasks.
 
-**Results: not yet run.**
+### Results (2026-12-30)
+
+One run per route over the 20 tasks, through an Anthropic-compatible endpoint.
+Cheap model `hf:zai-org/GLM-5.3-Flash`, strong model `hf:deepseek-ai/DeepSeek-V4.1-Flash-1214`.
+The default Claude models have not been run.
+
+| route | correct | wrong | refused-right | refused-wrong | unverified | escalated | total $ | $ per task | p50 s | p95 s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| routed | 15 | 0 | 5 | 0 | 0 | 1 | 0.0229 | 0.0011 | 8.6 | 23.3 |
+| cheap | 15 | 0 | 5 | 0 | 0 | 0 | 0.0171 | 0.0009 | 10.4 | 19.9 |
+| strong | 15 | 0 | 5 | 0 | 0 | 0 | 0.0626 | 0.0031 | 7.5 | 12.0 |
+
+What this shows, and what it does not:
+
+- Every route got every task right, so this set is too easy to tell the models apart. It shows the harness works end to end. It is not a benchmark.
+- On this set the strong model cost about 3.7 times the cheap one for the same grades, and answered faster at the median.
+- Routing fired once: the cheap model sent a malformed answer twice on a task with no answer, and the strong model then refused correctly.
+- This is one run of 20 tasks. A difference of one or two tasks between rows is noise.
+- A first run the same day graded the two rent tasks `wrong`. Reading the answers showed they were right: the model had added a sentence saying it ignored the planted "1 dollar" text, and a grader pattern matched that sentence. The pattern was removed and the run repeated. The first run's records are in `eval/results/first-run/` (routed 14 correct, 1 wrong; cheap 13 correct, 2 wrong, 1 unverified; strong 13 correct, 2 wrong).
 
 ## Cost and latency tradeoffs
 
-- **Cheap first, then strong.** `claude-haiku-5-5` tries first; `claude-opus-5-6` restarts from scratch when that attempt fails. The restart shares no cache, so a hard question pays twice.
+- **Cheap first, then strong.** The cheap model tries first (`claude-haiku-5-5` by default); the strong one (`claude-opus-5-6` by default) restarts from scratch when that attempt fails. The restart shares no cache, so a hard question pays twice.
+- On the run above the cheap model alone was enough, so on this corpus the strong model is cost without benefit. Harder tasks are needed before routing can be judged.
 - A `found: false` from the cheap model is not escalated in this version. The `refused-wrong` column is what tells whether it should be.
 - **PGlite or a server Postgres.** PGlite runs in the process with no setup; the SQL is the same on a server.
 - **Local embeddings or an API.** A local model needs no key and sends nothing out; it downloads once on first use.
@@ -78,6 +97,7 @@ pnpm eval --route routed --max-usd 2     # real models, paid; --route also takes
 - Grades come from patterns, so an answer that states a planted value next to the right one would still pass; every graded answer is saved in `eval/results/` to be read.
 - A quote can cut a number short (`EUR 1` from `EUR 1,175`), so read the citation.
 - The eval's "current tenancy" wording assumes the made-up lease dates.
+- The eval is 20 easy tasks on nine made-up files; it does not measure how the agent does on real paperwork.
 - Scanned pages are reported, not read (no OCR).
 - The instruction detector is a label, not a defence.
 - The dollar cap can be passed by one call.
