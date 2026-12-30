@@ -1,0 +1,4 @@
+node_modules/
+.soul/
+.env
+.env.*
