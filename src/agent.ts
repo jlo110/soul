@@ -1,4 +1,6 @@
+import { relative } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { chunk } from "./chunk.ts";
 import { spend, type Spend } from "./cost.ts";
 import type { Hit, Store } from "./db.ts";
 import { fetchPublic, looksLikeInstructions } from "./guard.ts";
@@ -24,6 +26,12 @@ export type Result = {
 type Route = "routed" | "cheap" | "strong";
 
 const PAGE_CHARS = 20_000;
+
+/** The store keeps absolute paths; people and the model see them relative to here. */
+export const shownPath = (file: string) => (file.startsWith("https://") ? file : relative(".", file));
+
+type Passage = Omit<Hit, "score">;
+type Lookup = (id: number) => Promise<Passage | undefined>;
 
 const SYSTEM = `You answer questions from the user's own documents.
 Use search_docs to find passages and read_chunk to re-read one. Then finish by calling the answer tool; plain text is not delivered.
@@ -66,7 +74,7 @@ function urlsIn(question: string): Set<string> {
 }
 
 /** Returns the verified answer, or the reason it is refused. */
-async function checkAnswer(input: unknown, seen: Set<number>, store: Store) {
+async function checkAnswer(input: unknown, seen: Set<number>, getChunk: Lookup) {
   const { found, text, citations } = (input ?? {}) as { found?: unknown; text?: unknown; citations?: unknown };
   if (typeof found !== "boolean" || typeof text !== "string" || !Array.isArray(citations)) return "malformed answer";
   if (found && !citations.length) return "found is true but there is no citation";
@@ -75,12 +83,12 @@ async function checkAnswer(input: unknown, seen: Set<number>, store: Store) {
     const { chunk_id, quote } = c ?? {};
     if (typeof chunk_id !== "number" || typeof quote !== "string") return "malformed citation";
     if (!seen.has(chunk_id)) return `chunk_id ${chunk_id} was never returned to you`;
-    const chunk = await store.getChunk(chunk_id);
+    const passage = await getChunk(chunk_id);
     if (quote.trim().length < 12) return `quote for chunk_id ${chunk_id} is shorter than 12 characters: "${quote}"`;
-    if (!chunk || !flatten(chunk.text).includes(flatten(quote))) {
+    if (!passage || !flatten(passage.text).includes(flatten(quote))) {
       return `quote is not in chunk_id ${chunk_id}: "${quote}"`;
     }
-    verified.push({ chunk_id, quote, file: chunk.file, locator: chunk.locator });
+    verified.push({ chunk_id, quote, file: passage.file, locator: passage.locator });
   }
   return { found, text, citations: verified };
 }
@@ -105,6 +113,9 @@ export async function runAgent({
   const started = Date.now();
   const allowedUrls = urlsIn(question);
   const attempts: Attempt[] = [];
+  // Fetched pages are citable for this run only, under negative ids, and never written to the store.
+  const fetched = new Map<number, Passage>();
+  const getChunk: Lookup = async (id) => fetched.get(id) ?? store.getChunk(id);
   const total = () => attempts.reduce((sum, a) => sum + a.usd, 0);
   const run = () => ({
     route,
@@ -117,25 +128,34 @@ export async function runAgent({
   /** Runs one retrieval tool; chunk ids it shows are added to `seen`. */
   async function useTool({ name, input }: ToolUse, seen: Set<number>): Promise<string> {
     const args = input as { query?: unknown; chunk_id?: unknown; url?: unknown };
-    const show = (c: Omit<Hit, "score">) => {
+    const show = (c: Passage) => {
       seen.add(c.id);
-      return `[${c.id}] ${c.file} (${c.locator})\n${c.text}`;
+      return `[${c.id}] ${shownPath(c.file)} (${c.locator})\n${c.text}`;
     };
     if (name === "search_docs" && typeof args.query === "string") {
       const hits = await store.search(args.query, 6);
       return hits.map(show).join("\n\n") || "no results";
     }
     if (name === "read_chunk" && typeof args.chunk_id === "number") {
-      const chunk = await store.getChunk(args.chunk_id);
-      if (!chunk) throw new Error(`no chunk ${args.chunk_id}`);
-      return show(chunk);
+      const passage = await getChunk(args.chunk_id);
+      if (!passage) throw new Error(`no chunk ${args.chunk_id}`);
+      return show(passage);
     }
     if (name === "fetch_url" && typeof args.url === "string") {
       if (!allowedUrls.has(args.url)) throw new Error("refused: that URL is not written in the user's question");
       const page = await fetchPage(args.url);
       const read = /html/i.test(page.contentType) ? readHtml : readText;
-      const text = read(page.body).map((u) => u.text).join("\n");
-      return text.length > PAGE_CHARS ? `${text.slice(0, PAGE_CHARS)}\n[page truncated]` : text;
+      const pieces = chunk(args.url, read(page.body));
+      const shown: string[] = [];
+      let chars = 0;
+      for (const piece of pieces) {
+        if ((chars += piece.text.length) > PAGE_CHARS) break;
+        const passage = { id: -(fetched.size + 1), ...piece };
+        fetched.set(passage.id, passage);
+        shown.push(show(passage));
+      }
+      if (shown.length < pieces.length) shown.push("[page truncated]");
+      return shown.join("\n\n") || "the page has no text";
     }
     throw new Error(`unknown tool or bad input: ${name}`);
   }
@@ -165,6 +185,7 @@ export async function runAgent({
     let reminded = false;
     let resent = false;
     for (;;) {
+      // shortcut: checked before the call, so that one call's own cost can pass the cap; lower max_tokens from the remaining budget.
       if (total() >= caps.usd) return void (attempt.failed = "dollar cap");
       if (attempt.calls >= caps.steps) return void (attempt.failed = "step cap");
       const response = await client.messages.create({
@@ -210,7 +231,7 @@ export async function runAgent({
       const answer = calls.find((c) => c.name === "answer");
       let refusal = "";
       if (answer) {
-        const checked = await checkAnswer(answer.input, seen, store);
+        const checked = await checkAnswer(answer.input, seen, getChunk);
         if (typeof checked !== "string") return checked;
         if (repaired) return void (attempt.failed = checked);
         repaired = true;

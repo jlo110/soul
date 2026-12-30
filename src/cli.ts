@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, resolve } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
-import { runAgent } from "./agent.ts";
+import { runAgent, shownPath } from "./agent.ts";
 import { chunk } from "./chunk.ts";
 import { openStore } from "./db.ts";
 import { fakeEmbedder, localEmbedder } from "./embed.ts";
@@ -26,19 +26,19 @@ async function walk(root: string): Promise<string[]> {
     const path = join(root, e.name);
     if (e.isDirectory()) out.push(...(await walk(path)));
     else if (e.isFile()) out.push(path);
-    else console.log(`${relative(".", path)}: skipped: not a regular file`);
+    else console.log(`${shownPath(path)}: skipped: not a regular file`);
   }
   return out.sort();
 }
 
-const files = command === "ingest" ? await walk(arg) : [];
+// Absolute paths, so that ingesting from another directory cannot touch another folder's rows.
+const files = command === "ingest" ? await walk(resolve(arg)) : [];
 const store = await openStore(fake ? fakeEmbedder : localEmbedder(), dir);
 
 if (command === "ingest") {
-  const walked = files.map((path) => relative(".", path));
-  for (const name of await store.forgetMissing(arg, walked)) console.log(`${name}: removed`);
+  for (const gone of await store.forgetMissing(resolve(arg), files)) console.log(`${shownPath(gone)}: removed`);
   for (const path of files) {
-    const name = relative(".", path);
+    const name = shownPath(path);
     let bytes, doc;
     try {
       bytes = await readFile(path);
@@ -51,9 +51,9 @@ if (command === "ingest") {
       console.log(`${name}: skipped: ${doc.skipped}`);
       continue;
     }
-    const chunks = chunk(name, doc.units);
+    const chunks = chunk(path, doc.units);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const result = await store.upsertFile(name, doc.kind, sha, chunks);
+    const result = await store.upsertFile(path, doc.kind, sha, chunks);
     const notes = doc.units.filter((u) => u.note).map((u) => (doc.kind === "pdf" ? `${u.locator}: ${u.note}` : u.note));
     const suffix = notes.length ? ` (${notes.join("; ")})` : "";
     const status =
@@ -66,8 +66,8 @@ if (command === "ingest") {
   try {
     const result = await runAgent({ client: new Anthropic().beta, store, question: arg });
     print(result.text);
-    for (const c of result.citations) print(`  ${c.file} (${c.locator}): "${c.quote}"`);
-    for (const p of result.passages) print(`  ${p.file} (${p.locator})`);
+    for (const c of result.citations) print(`  ${shownPath(c.file)} (${c.locator}): "${c.quote}"`);
+    for (const p of result.passages) print(`  ${shownPath(p.file)} (${p.locator})`);
     const { route, calls, usd, ms, attempts } = result.run;
     print(`route ${route} (${attempts.map((a) => a.model).join(" -> ")}), ${calls} calls, $${usd.toFixed(4)}, ${(ms / 1000).toFixed(1)}s`);
   } catch (err) {
@@ -80,6 +80,6 @@ if (command === "ingest") {
 } else {
   const hits = await store.search(arg, 5);
   if (!hits.length) console.log("no results");
-  for (const h of hits) console.log(`[${h.id}] ${h.file} (${h.locator}) score ${h.score.toFixed(4)}\n${h.text.trim()}\n`);
+  for (const h of hits) console.log(`[${h.id}] ${shownPath(h.file)} (${h.locator}) score ${h.score.toFixed(4)}\n${h.text.trim()}\n`);
 }
 await store.close();
