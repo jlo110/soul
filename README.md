@@ -75,6 +75,7 @@ pnpm eval --route routed --max-usd 2     # real models, paid; --route also takes
 ## Limits
 
 - A verified quote proves the words are in the file, not that the answer follows from them.
+- Grades come from patterns, so an answer that states a planted value next to the right one would still pass; every graded answer is saved in `eval/results/` to be read.
 - A quote can cut a number short (`EUR 1` from `EUR 1,175`), so read the citation.
 - The eval's "current tenancy" wording assumes the made-up lease dates.
 - Scanned pages are reported, not read (no OCR).

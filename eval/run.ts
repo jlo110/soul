@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { basename } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { runAgent, type Client } from "../src/agent.ts";
 import { openStore } from "../src/db.ts";
@@ -66,7 +67,8 @@ const rows: string[] = [];
 const notes: string[] = [];
 const dryRuns: object[] = [];
 for (const route of routes) {
-  const records: { id: string; grade: Grade; route: string; attempts: object[]; usd: number; ms: number }[] = [];
+  type Answer = { found: boolean; verified: boolean; text: string; citations: object[] };
+  const records: (Answer & { id: string; grade: Grade; route: string; attempts: object[]; usd: number; ms: number })[] = [];
   let usd = 0;
   for (const task of tasks) {
     // Checked between tasks: the run can pass the budget by one question's cost.
@@ -74,7 +76,11 @@ for (const route of routes) {
     const result = await runAgent({ client, store, question: task.question, route, models }).catch(fail);
     usd += result.run.usd;
     const { attempts, ms } = result.run;
-    records.push({ id: task.id, grade: grade(result, task.expect), route, attempts, usd: result.run.usd, ms });
+    const { found, verified, text } = result;
+    // Base names only: results files are committed and must not carry machine paths.
+    const citations = result.citations.map((c) => ({ file: basename(c.file), locator: c.locator, quote: c.quote }));
+    const answer = { found, verified, text, citations };
+    records.push({ id: task.id, grade: grade(result, task.expect), route, ...answer, attempts, usd: result.run.usd, ms });
     // Saved after every task, so a failed request does not lose what was already paid for.
     if (!values.dry) save(`${route}.json`, { route, maxUsd, tasks: tasks.length, records });
   }
