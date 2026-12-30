@@ -48,6 +48,8 @@ const SEARCH = `
   LIMIT $4
 `;
 
+export type Store = Awaited<ReturnType<typeof openStore>>;
+
 /** Without a dir the store lives in memory. */
 export async function openStore(embed: Embedder, dir?: string) {
   if (dir) mkdirSync(dir, { recursive: true });
@@ -93,6 +95,11 @@ export async function openStore(embed: Embedder, dir?: string) {
       const [embedding] = await embed([query]);
       const res = await db.query<Hit>(SEARCH, [JSON.stringify(embedding), query, Math.max(k * 4, 20), k]);
       return res.rows;
+    },
+
+    async getChunk(id: number): Promise<Omit<Hit, "score"> | undefined> {
+      const res = await db.query<Hit>("SELECT id, file, locator, text FROM chunks WHERE id = $1", [id]);
+      return res.rows[0];
     },
 
     async count(): Promise<number> {

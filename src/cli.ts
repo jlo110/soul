@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import Anthropic from "@anthropic-ai/sdk";
+import { runAgent } from "./agent.ts";
 import { chunk } from "./chunk.ts";
 import { openStore } from "./db.ts";
 import { fakeEmbedder, localEmbedder } from "./embed.ts";
 import { read } from "./readers.ts";
 
 const [command, arg] = process.argv.slice(2);
-if ((command !== "ingest" && command !== "search") || !arg) {
-  console.error('usage: ingest <folder> | search "<query>"');
+if (!["ingest", "search", "ask"].includes(command ?? "") || !arg) {
+  console.error('usage: ingest <folder> | search "<query>" | ask "<question>"');
   process.exit(1);
 }
 
@@ -57,6 +59,23 @@ if (command === "ingest") {
     const status =
       result === "unchanged" ? "unchanged" : chunks.length ? `ingested ${chunks.length} chunks` : "skipped: no text";
     console.log(`${name}: ${status}${suffix}`);
+  }
+} else if (command === "ask") {
+  // Documents and model text must not drive the terminal.
+  const print = (s: string) => console.log(s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ""));
+  try {
+    const result = await runAgent({ client: new Anthropic().beta, store, question: arg });
+    print(result.text);
+    for (const c of result.citations) print(`  ${c.file} (${c.locator}): "${c.quote}"`);
+    for (const p of result.passages) print(`  ${p.file} (${p.locator})`);
+    const { route, calls, usd, ms, attempts } = result.run;
+    print(`route ${route} (${attempts.map((a) => a.model).join(" -> ")}), ${calls} calls, $${usd.toFixed(4)}, ${(ms / 1000).toFixed(1)}s`);
+  } catch (err) {
+    const { message } = err as Error;
+    // With no credentials at all the SDK throws a plain Error, so there is no class to test for.
+    const unauthenticated = err instanceof Anthropic.AuthenticationError || /authentication method/i.test(message);
+    console.error(unauthenticated ? "No valid Anthropic credentials: run `ant auth login` or set ANTHROPIC_API_KEY." : message);
+    process.exitCode = 1;
   }
 } else {
   const hits = await store.search(arg, 5);
