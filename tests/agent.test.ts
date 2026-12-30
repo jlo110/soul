@@ -4,6 +4,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { runAgent } from "../src/agent.ts";
 import { spend } from "../src/cost.ts";
 import { openStore, type Store } from "../src/db.ts";
+import { envModels, makeClient } from "../src/env.ts";
 import { fakeEmbedder } from "../src/embed.ts";
 
 const TEXT = "The greenhouse thermostat is set to nineteen degrees.";
@@ -129,6 +130,53 @@ test("a fetched page is citable under a negative id, and only for text on the pa
   assert.equal(result.verified, true);
   assert.equal(result.citations[0]!.file, url);
   assert.equal(await store.count(), before);
+});
+
+test("model ids come from the environment, Claude by default", async () => {
+  assert.deepEqual(envModels({}), { cheap: CHEAP, strong: STRONG });
+  const models = envModels({ SOUL_CHEAP_MODEL: "small-open", SOUL_STRONG_MODEL: "big-open" });
+  const { sent } = await ask([[search()], [bad()], [bad()], [search()], [good()]], { models });
+  assert.deepEqual([sent[0]!.model, sent[3]!.model], ["small-open", "big-open"]);
+});
+
+test("a non-Claude id gets only the plain fields; a Claude Opus id keeps the rest", async () => {
+  const other = await ask([[search()], [good()]], { models: { cheap: "small-open", strong: "big-open" } });
+  for (const params of other.sent) {
+    assert.deepEqual(Object.keys(params).sort(), ["max_tokens", "messages", "model", "system", "tools"]);
+    for (const t of params.tools!) assert.ok(!("strict" in t));
+  }
+  const opus = (await ask([[search()], [good()]], { route: "strong" })).sent[0]!;
+  assert.ok(opus.output_config && opus.cache_control && opus.betas && opus.fallbacks);
+  for (const t of opus.tools!) assert.equal((t as { strict?: boolean }).strict, true);
+});
+
+test("malformed tool input is refused with an error result, never thrown", async () => {
+  const answerWith = (input: unknown) => use("answer", input);
+  for (const call of [
+    use("search_docs", null),
+    use("search_docs", { query: 5 }),
+    use("read_chunk", {}),
+    use("read_chunk", { chunk_id: "1" }),
+    use("read_chunk", { chunk_id: 1.5 }),
+    use("read_chunk", { chunk_id: -99 }),
+    use("fetch_url", { url: ["https://example.com/manual"] }),
+    use("no_such_tool", {}),
+    answerWith(null),
+    answerWith({ found: "yes", text: "x", citations: [] }),
+    answerWith({ found: true, text: "x" }),
+    answerWith({ found: true, text: "x", citations: "none" }),
+    answerWith({ found: true, text: "x", citations: [null] }),
+    answerWith({ found: true, text: "x", citations: ["a quote"] }),
+    answerWith({ found: true, text: "x", citations: [{ chunk_id: 1.5, quote: "set to nineteen degrees" }] }),
+  ]) {
+    const { result, sent } = await ask([[search()], [call], [good()]]);
+    assert.equal(results(sent[2]!)[0]!.is_error, true, JSON.stringify(call));
+    assert.equal(result.verified, true);
+  }
+});
+
+test("a custom base URL without a key or token is refused, so no stored sign-in is sent there", () => {
+  assert.throws(() => makeClient({ ANTHROPIC_BASE_URL: "https://example.invalid" }), /No valid credentials/);
 });
 
 test("step cap ends the attempt", async () => {

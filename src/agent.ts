@@ -65,6 +65,10 @@ const TOOLS = [
   }),
 ];
 
+// Other providers' Anthropic-compatible endpoints may reject what only Anthropic's API knows.
+const PLAIN_TOOLS = TOOLS.map(({ strict, ...plain }) => plain);
+export const DEFAULT_MODELS = { cheap: "claude-haiku-5-5", strong: "claude-opus-5-6" };
+
 // Not NFKC: it makes different numbers equal (10\u00b2 and 102). Only the Latin ligatures are expanded.
 const flatten = (s: string) =>
   s
@@ -110,7 +114,7 @@ export async function runAgent({
   store,
   question,
   route = "routed",
-  models = { cheap: "claude-haiku-5-5", strong: "claude-opus-5-6" },
+  models = DEFAULT_MODELS,
   caps = { steps: 8, usd: 0.25 },
   fetchPage = fetchPublic,
 }: {
@@ -201,19 +205,21 @@ export async function runAgent({
       // shortcut: checked before the call, so that one call's own cost can pass the cap; lower max_tokens from the remaining budget.
       if (total() >= caps.usd) return void (attempt.failed = "dollar cap");
       if (attempt.calls >= caps.steps) return void (attempt.failed = "step cap");
-      const response = await client.messages.create({
-        model,
-        max_tokens: 16000,
-        system: SYSTEM,
-        tools: TOOLS,
-        messages: [...messages],
-        output_config: { effort: "medium" },
-        cache_control: { type: "ephemeral" },
-        ...(model.startsWith("claude-opus-") && {
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default" as const,
-        }),
-      });
+      const request = { model, max_tokens: 16000, system: SYSTEM, tools: PLAIN_TOOLS, messages: [...messages] };
+      const response = await client.messages.create(
+        model.startsWith("claude-")
+          ? {
+              ...request,
+              tools: TOOLS,
+              output_config: { effort: "medium" },
+              cache_control: { type: "ephemeral" },
+              ...(model.startsWith("claude-opus-") && {
+                betas: ["server-side-fallback-2026-07-01"],
+                fallbacks: "default" as const,
+              }),
+            }
+          : request,
+      );
       attempt.calls++;
       const used = spend(response);
       for (const key of ["input", "output", "cacheWrite", "cacheRead", "usd"] as const) attempt[key] += used[key];

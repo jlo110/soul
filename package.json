@@ -5,13 +5,13 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   },
   "scripts": {
     "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "soul": "tsx src/cli.ts",
-    "eval": "tsx eval/run.ts"
+    "soul": "node --env-file-if-exists=.env --import tsx src/cli.ts",
+    "eval": "node --env-file-if-exists=.env --import tsx eval/run.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { runAgent, type Client } from "../src/agent.ts";
 import { openStore } from "../src/db.ts";
 import { fakeEmbedder, localEmbedder } from "../src/embed.ts";
+import { envModels, errorLine, makeClient } from "../src/env.ts";
 import { grade, type Grade, type Task } from "./grade.ts";
 import { ingestCorpus } from "./ingest.ts";
 
@@ -39,7 +40,17 @@ if (!routes.length || !(maxUsd > 0)) {
 }
 
 const tasks = JSON.parse(readFileSync(new URL("tasks.json", import.meta.url), "utf8")) as Task[];
-const client = values.dry ? dryClient : new Anthropic().beta;
+const fail = (err: unknown): never => {
+  console.error(errorLine(err));
+  process.exit(1);
+};
+let client = dryClient;
+try {
+  if (!values.dry) client = makeClient();
+} catch (err) {
+  fail(err);
+}
+const models = envModels();
 const store = await openStore(values.dry ? fakeEmbedder : localEmbedder());
 await ingestCorpus(store);
 
@@ -60,7 +71,7 @@ for (const route of routes) {
   for (const task of tasks) {
     // Checked between tasks: the run can pass the budget by one question's cost.
     if (usd >= maxUsd) break;
-    const result = await runAgent({ client, store, question: task.question, route });
+    const result = await runAgent({ client, store, question: task.question, route, models }).catch(fail);
     usd += result.run.usd;
     const { attempts, ms } = result.run;
     records.push({ id: task.id, grade: grade(result, task.expect), route, attempts, usd: result.run.usd, ms });

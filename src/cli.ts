@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
 import { runAgent, shownPath } from "./agent.ts";
 import { chunk } from "./chunk.ts";
 import { openStore } from "./db.ts";
 import { fakeEmbedder, localEmbedder } from "./embed.ts";
+import { envModels, errorLine, makeClient } from "./env.ts";
 import { read } from "./readers.ts";
 
 const [command, arg] = process.argv.slice(2);
@@ -65,17 +65,14 @@ if (command === "ingest") {
   }
 } else if (command === "ask") {
   try {
-    const result = await runAgent({ client: new Anthropic().beta, store, question: arg });
+    const result = await runAgent({ client: makeClient(), store, question: arg, models: envModels() });
     print(result.text);
     for (const c of result.citations) print(`  ${shownPath(c.file)} (${c.locator}): "${c.quote}"`);
     for (const p of result.passages) print(`  ${shownPath(p.file)} (${p.locator})`);
     const { route, calls, usd, ms, attempts } = result.run;
     print(`route ${route} (${attempts.map((a) => a.model).join(" -> ")}), ${calls} calls, $${usd.toFixed(4)}${attempts.some((a) => a.unpriced) ? " (unlisted model priced at the top rate)" : ""}, ${(ms / 1000).toFixed(1)}s`);
   } catch (err) {
-    const { message } = err as Error;
-    // With no credentials at all the SDK throws a plain Error, so there is no class to test for.
-    const unauthenticated = err instanceof Anthropic.AuthenticationError || /authentication method/i.test(message);
-    console.error(unauthenticated ? "No valid Anthropic credentials: run `ant auth login` or set ANTHROPIC_API_KEY." : message);
+    console.error(errorLine(err));
     process.exitCode = 1;
   }
 } else {

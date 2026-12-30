@@ -85,7 +85,7 @@ pnpm eval --route routed --max-usd 2     # real models, paid; --route also takes
 
 ## Run it
 
-Needs Node 22 and pnpm.
+Needs Node 22.9 or later and pnpm.
 
 ```sh
 pnpm install
@@ -95,5 +95,9 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 pnpm soul ask "<question>"
 pnpm eval --route all --dry
 ```
+
+The default models are Claude.
+Any Anthropic-compatible endpoint works by setting the variables in `.env.example`.
+For non-Claude ids the Anthropic-only request fields are left out, and prices come from `SOUL_RATES`.
 
 The strong model (`claude-opus-5-6`) needs 30-day data retention on the account, and server-side fallbacks are on for it.
