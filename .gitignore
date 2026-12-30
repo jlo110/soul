@@ -2,3 +2,4 @@ node_modules/
 .soul/
 .env
 .env.*
+eval/results/dry.json
