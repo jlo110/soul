@@ -10,7 +10,11 @@ const RATES: Record<string, { input: number; output: number; cacheWrite: number;
   "claude-opus-4-8": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
 };
 
-export type Spend = { input: number; output: number; cacheWrite: number; cacheRead: number; usd: number };
+// The server picks the fallback model, and the call is already paid: an unlisted one is charged the highest rates.
+const top = (key: "input" | "output" | "cacheWrite" | "cacheRead") => Math.max(...Object.values(RATES).map((r) => r[key]));
+const TOP = { input: top("input"), output: top("output"), cacheWrite: top("cacheWrite"), cacheRead: top("cacheRead") };
+
+export type Spend = { input: number; output: number; cacheWrite: number; cacheRead: number; usd: number; unpriced?: true };
 
 /** Tokens and dollars of one response, counting every model that ran for it. */
 export function spend(response: Pick<Anthropic.Beta.BetaMessage, "model" | "usage">): Spend {
@@ -18,8 +22,8 @@ export function spend(response: Pick<Anthropic.Beta.BetaMessage, "model" | "usag
   const { usage } = response;
   for (const part of usage.iterations?.length ? usage.iterations : [usage]) {
     const model = ("model" in part && part.model) || response.model;
-    const rate = RATES[model];
-    if (!rate) throw new Error(`no price for model ${model}`);
+    if (!RATES[model]) total.unpriced = true;
+    const rate = RATES[model] ?? TOP;
     const input = part.input_tokens;
     const output = part.output_tokens;
     const cacheWrite = part.cache_creation_input_tokens ?? 0;

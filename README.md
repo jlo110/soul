@@ -2,7 +2,7 @@
 
 A personal agent that reads your own messy files (PDF, CSV, HTML, text, Markdown) into Postgres with pgvector.
 It answers questions about them on a plain Anthropic SDK tool loop, and code checks every quoted citation against the source.
-Ingest and search run on your machine; `ask` sends your question and the retrieved passages to the Anthropic API.
+Ingest and search run on your machine. `ask` sends the Anthropic API your question, the retrieved passages with their file paths as shown (relative to the current directory), and the text of any page fetched from a URL in the question.
 
 ## The problem and who has it (HYPOTHESES, not research)
 
@@ -52,7 +52,8 @@ flowchart LR
 
 ## Evaluation
 
-Each task ends in one of four classes: `correct`, `wrong`, `refused-right`, `refused-wrong`.
+Each task ends in one of five classes: `correct`, `wrong`, `refused-right`, `refused-wrong`, `unverified`.
+The two refusals are a model's own `found: false`. `unverified` means every attempt failed its checks and the fixed fallback was returned.
 A wrong answer and a wrong refusal are counted apart because they cost different things: the first can be acted on, the second only sends you to the file yourself.
 
 ```sh
@@ -74,6 +75,8 @@ pnpm eval --route routed --max-usd 2     # real models, paid; --route also takes
 ## Limits
 
 - A verified quote proves the words are in the file, not that the answer follows from them.
+- A quote can cut a number short (`EUR 1` from `EUR 1,175`), so read the citation.
+- The eval's "current tenancy" wording assumes the made-up lease dates.
 - Scanned pages are reported, not read (no OCR).
 - The instruction detector is a label, not a defence.
 - The dollar cap can be passed by one call.

@@ -55,6 +55,15 @@ test("invalid UTF-8 bytes are marked, the rest kept", async () => {
   assert.match(unit!.note!, /invalid bytes/);
 });
 
+test("UTF-16 with a byte order mark is decoded, both byte orders", async () => {
+  const le = Buffer.from("\uFEFFRent: 12 marbles, café", "utf16le");
+  for (const bytes of [le, Buffer.from(le).swap16()]) {
+    const [unit] = (await read("a.txt", bytes)).units!;
+    assert.equal(unit!.text, "Rent: 12 marbles, café");
+    assert.equal(unit!.note, "decoded as UTF-16");
+  }
+});
+
 test("empty file gives no units", async () => {
   assert.deepEqual(await units("empty.txt"), []);
 });

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import type { lookup } from "node:dns";
+import { EventEmitter } from "node:events";
+import type { request } from "node:https";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fetchPublic, guardedLookup, httpsHop, isPublicAddress, looksLikeInstructions, type Page } from "../src/guard.ts";
 
@@ -80,6 +83,26 @@ test("redirect limit, status and content type", async () => {
   await assert.rejects(fetchPublic("https://example.com/", async () => page({ status: 404 })), /HTTP 404/);
   await assert.rejects(fetchPublic("https://example.com/", async () => page({ contentType: "image/png" })), /text/);
   assert.equal((await fetchPublic("https://example.com/", async () => page({}))).body.toString(), "ok");
+});
+
+/** Stands in for https.request with one canned response. */
+const respond = (headers: Record<string, string>, body: Buffer) =>
+  ((_url: URL, _options: object, done: (res: object) => void) =>
+    Object.assign(new EventEmitter(), {
+      destroy() {},
+      end() {
+        const res = Object.assign(new PassThrough(), { statusCode: 200, headers });
+        done(res);
+        res.end(body);
+      },
+    })) as unknown as typeof request;
+
+test("a body over 1 MB and a compressed body are refused", async () => {
+  const get = (headers: Record<string, string>, size: number) =>
+    fetchPublic("https://example.com/", httpsHop(undefined, respond({ "content-type": "text/plain", ...headers }, Buffer.alloc(size, "a"))));
+  assert.equal((await get({}, 1_000_000)).body.length, 1_000_000);
+  await assert.rejects(get({}, 1_000_001), /over 1 MB/);
+  await assert.rejects(get({ "content-encoding": "gzip" }, 10), /compressed/);
 });
 
 test("looksLikeInstructions", () => {

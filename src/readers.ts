@@ -7,9 +7,10 @@ import { CHUNK_SIZE } from "./chunk.ts";
 export type Unit = { text: string; locator: string; note?: string };
 
 function decode(bytes: Uint8Array): { text: string; note?: string } {
-  let text = new TextDecoder().decode(bytes);
-  let note: string | undefined;
-  if (text.includes("\uFFFD")) {
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "";
+  let text = new TextDecoder(utf16 || "utf-8").decode(bytes);
+  let note = utf16 ? "decoded as UTF-16" : undefined;
+  if (!utf16 && text.includes("\uFFFD")) {
     // No valid multibyte sequence at all means a single-byte encoding, not damaged UTF-8.
     if (/^[\x00-\x7F\uFFFD]*$/.test(text)) {
       text = new TextDecoder("windows-1252").decode(bytes);

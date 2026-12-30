@@ -8,6 +8,23 @@ import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
+test("search prints no terminal escapes from a stored file", () => {
+  const root = mkdtempSync(join(tmpdir(), "soul-"));
+  const env = { ...process.env, SOUL_DB: join(root, "db"), SOUL_FAKE_EMBED: "1" };
+  const soul = (...args: string[]) =>
+    execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), cli, ...args], { cwd: root, env, encoding: "utf8" });
+  try {
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "docs", "a.txt"), "lantern \x1b]52;c;aGk=\x07 and \x1b[2J end");
+    soul("ingest", "docs");
+    const found = soul("search", "lantern");
+    assert.match(found, /lantern \]52;c;aGk= and \[2J end/);
+    assert.doesNotMatch(found, /[\x07\x1b]/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("one store, two directories with the same layout: neither ingest removes the other's files", () => {
   const root = mkdtempSync(join(tmpdir(), "soul-"));
   const env = { ...process.env, SOUL_DB: join(root, "db"), SOUL_FAKE_EMBED: "1" };

@@ -67,12 +67,12 @@ const MAX_BYTES = 1_000_000;
 export type Page = { status: number; location?: string; contentType: string; body: Buffer };
 export type Hop = (url: URL, signal: AbortSignal) => Promise<Page>;
 
-export function httpsHop(hook: LookupFunction = guardedLookup()): Hop {
+export function httpsHop(hook: LookupFunction = guardedLookup(), send: typeof request = request): Hop {
   return (url, signal) =>
     new Promise((resolve, reject) => {
       // No agent: a pooled socket would skip the lookup.
       const options = { agent: false, lookup: hook, signal, headers: { "accept-encoding": "identity" } };
-      const req = request(url, options, (res) => {
+      const req = send(url, options, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         const fail = (message: string) => {

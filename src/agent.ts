@@ -65,7 +65,16 @@ const TOOLS = [
   }),
 ];
 
-const flatten = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim();
+// Not NFKC: it makes different numbers equal (10\u00b2 and 102). Only the Latin ligatures are expanded.
+const flatten = (s: string) =>
+  s
+    .normalize("NFC")
+    .replace(/[\ufb00-\ufb06]/g, (ligature) => ligature.normalize("NFKC"))
+    .replace(/\s+/g, " ")
+    .trim();
+
+// Written here, so that a refusal carries no model text.
+const NOT_FOUND = "Your documents do not contain an answer to this.";
 
 /** Exact URLs written in the question, with and without trailing punctuation. */
 function urlsIn(question: string): Set<string> {
@@ -74,17 +83,20 @@ function urlsIn(question: string): Set<string> {
 }
 
 /** Returns the verified answer, or the reason it is refused. */
-async function checkAnswer(input: unknown, seen: Set<number>, getChunk: Lookup) {
+async function checkAnswer(input: unknown, searched: boolean, seen: Set<number>, getChunk: Lookup) {
   const { found, text, citations } = (input ?? {}) as { found?: unknown; text?: unknown; citations?: unknown };
   if (typeof found !== "boolean" || typeof text !== "string" || !Array.isArray(citations)) return "malformed answer";
-  if (found && !citations.length) return "found is true but there is no citation";
+  if (!found) {
+    return searched ? { found, text: NOT_FOUND, citations: [] } : "found is false but you have not called search_docs";
+  }
+  if (!citations.length) return "found is true but there is no citation";
   const verified: Citation[] = [];
   for (const c of citations as { chunk_id?: unknown; quote?: unknown }[]) {
     const { chunk_id, quote } = c ?? {};
     if (typeof chunk_id !== "number" || typeof quote !== "string") return "malformed citation";
     if (!seen.has(chunk_id)) return `chunk_id ${chunk_id} was never returned to you`;
     const passage = await getChunk(chunk_id);
-    if (quote.trim().length < 12) return `quote for chunk_id ${chunk_id} is shorter than 12 characters: "${quote}"`;
+    if (flatten(quote).length < 12) return `quote for chunk_id ${chunk_id} is shorter than 12 characters: "${quote}"`;
     if (!passage || !flatten(passage.text).includes(flatten(quote))) {
       return `quote is not in chunk_id ${chunk_id}: "${quote}"`;
     }
@@ -181,6 +193,7 @@ export async function runAgent({
   async function tryModel(model: string, attempt: Attempt) {
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: question }];
     const seen = new Set<number>();
+    let searched = false;
     let repaired = false;
     let reminded = false;
     let resent = false;
@@ -204,6 +217,7 @@ export async function runAgent({
       attempt.calls++;
       const used = spend(response);
       for (const key of ["input", "output", "cacheWrite", "cacheRead", "usd"] as const) attempt[key] += used[key];
+      if (used.unpriced) attempt.unpriced = true;
 
       if (response.stop_reason === "schema_enforcement_failed" && !resent) {
         resent = true;
@@ -231,7 +245,7 @@ export async function runAgent({
       const answer = calls.find((c) => c.name === "answer");
       let refusal = "";
       if (answer) {
-        const checked = await checkAnswer(answer.input, seen, getChunk);
+        const checked = await checkAnswer(answer.input, searched, seen, getChunk);
         if (typeof checked !== "string") return checked;
         if (repaired) return void (attempt.failed = checked);
         repaired = true;
@@ -245,6 +259,7 @@ export async function runAgent({
             : await toolResult(call, seen, attempt),
         );
       }
+      searched ||= calls.some((c, i) => c.name === "search_docs" && !results[i]!.is_error);
       messages.push({ role: "user", content: results });
     }
   }

@@ -77,6 +77,7 @@ for (const route of routes) {
       count("wrong"),
       count("refused-right"),
       count("refused-wrong"),
+      count("unverified"),
       records.filter((r) => r.attempts.length > 1).length,
       usd.toFixed(4),
       (usd / (records.length || 1)).toFixed(4),
@@ -90,6 +91,6 @@ await store.close();
 
 if (values.dry) save("dry.json", { dry: true, note: "scripted client, not a model result", runs: dryRuns });
 const head = values.dry ? "route (DRY)" : "route";
-console.log(`| ${head} | correct | wrong | refused-right | refused-wrong | escalated | total $ | $ per task | p50 s | p95 s |`);
-console.log(`|${" --- |".repeat(10)}`);
+console.log(`| ${head} | correct | wrong | refused-right | refused-wrong | unverified | escalated | total $ | $ per task | p50 s | p95 s |`);
+console.log(`|${" --- |".repeat(11)}`);
 console.log([...rows, ...notes].join("\n"));
