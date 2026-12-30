@@ -10,8 +10,7 @@
   "scripts": {
     "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "ingest": "tsx src/cli.ts ingest",
-    "search": "tsx src/cli.ts search"
+    "soul": "tsx src/cli.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

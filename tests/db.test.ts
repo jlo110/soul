@@ -33,6 +33,18 @@ test("a failed replace keeps the old chunks", async () => {
   assert.equal(await store.count(), n);
 });
 
+test("files gone from the ingested folder are forgotten, others are left alone", async () => {
+  const s = await openStore(fakeEmbedder);
+  for (const path of ["docs/a.txt", "docs/sub/b.txt", "docs-old/c.txt", "d.txt"]) {
+    await s.upsertFile(path, "txt", "h", chunks(path, `words of ${path}`));
+  }
+  assert.deepEqual(await s.forgetMissing("./docs/", ["docs/a.txt"]), ["docs/sub/b.txt"]);
+  assert.equal(await s.count(), 3);
+  const left = (await s.search("words", 10)).map((h) => h.file).sort();
+  assert.deepEqual(left, ["d.txt", "docs-old/c.txt", "docs/a.txt"]);
+  await s.close();
+});
+
 test("full text finds a rare word in a question when the vectors are useless", async () => {
   const useless: Embedder = async (texts) => texts.map(() => new Array<number>(DIM).fill(1));
   const s = await openStore(useless);

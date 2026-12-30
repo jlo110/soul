@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import type { Chunk } from "./chunk.ts";
@@ -72,6 +73,20 @@ export async function openStore(embed: Embedder, dir?: string) {
         }
       });
       return "replaced";
+    },
+
+    /** Drops files under folder that were not walked, chunks included. Returns their names. */
+    async forgetMissing(folder: string, walked: string[]): Promise<string[]> {
+      const keep = new Set(walked);
+      const { rows } = await db.query<{ path: string }>("SELECT path FROM files ORDER BY path");
+      const gone = rows
+        .map((r) => r.path)
+        .filter((path) => {
+          const inside = relative(folder, path);
+          return !keep.has(path) && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+        });
+      if (gone.length) await db.query("DELETE FROM files WHERE path = ANY($1)", [gone]);
+      return gone;
     },
 
     async search(query: string, k: number): Promise<Hit[]> {

@@ -33,6 +33,8 @@ const files = command === "ingest" ? await walk(arg) : [];
 const store = await openStore(fake ? fakeEmbedder : localEmbedder(), dir);
 
 if (command === "ingest") {
+  const walked = files.map((path) => relative(".", path));
+  for (const name of await store.forgetMissing(arg, walked)) console.log(`${name}: removed`);
   for (const path of files) {
     const name = relative(".", path);
     let bytes, doc;
